@@ -4,6 +4,7 @@
 import pickle
 import re
 from datetime import time
+from io import BytesIO
 
 import pandas as pd
 import streamlit as st
@@ -45,7 +46,7 @@ def load_track_data() -> pd.DataFrame:
         sheet_name="Sheet1",
         skiprows=0,
     )
-    base_cols = ["Year", "Event", "Class", "Sex", "Rank", "Time", "Participants"]
+    base_cols = ["Year", "Event", "Class", "Sex", "Rank", "Time", "Podium", "Participants"]
     df = df[base_cols].copy()
     df["Year"] = pd.to_numeric(df["Year"], errors="coerce")
     df["Rank"] = pd.to_numeric(df["Rank"], errors="coerce")
@@ -54,6 +55,7 @@ def load_track_data() -> pd.DataFrame:
     df["Year"] = df["Year"].astype(int)
     df["Rank"] = df["Rank"].astype(int)
     df["Time_seconds"] = df["Time"].apply(parse_time_to_seconds)
+    df["Podium_seconds"] = df["Podium"].apply(parse_time_to_seconds)
     df = df.dropna(subset=["Time_seconds"])
     return df
 
@@ -463,16 +465,41 @@ def format_track_times_for_display(df: pd.DataFrame) -> pd.DataFrame:
     return display_df
 
 
-def arrow_safe_for_display(df: pd.DataFrame) -> pd.DataFrame:
+def arrow_safe_for_display(df: pd.DataFrame, time_decimals: int = 2) -> pd.DataFrame:
     display_df = df.copy()
     for col in display_df.columns:
         if any(token in col for token in ["Speed", "Distance", "Participants", "Time (s)", "Time_seconds"]):
             display_df[col] = pd.to_numeric(display_df[col], errors="coerce")
-            display_df[col] = display_df[col].map(lambda x: f"{x:.2f}" if pd.notna(x) else "")
+            decimals = time_decimals if col in ["Time (s)", "Time_seconds"] else 2
+            display_df[col] = display_df[col].map(
+                lambda x: f"{x:.{decimals}f}" if pd.notna(x) else ""
+            )
     for col in display_df.columns:
         if display_df[col].dtype == "object":
             display_df[col] = display_df[col].astype(str)
     return display_df
+
+
+def guideline_overview_excel_data(overview: pd.DataFrame) -> bytes:
+    buffer = BytesIO()
+    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+        overview.to_excel(writer, sheet_name="Overview", index=False)
+        if "Guideline Time" in overview.columns:
+            worksheet = writer.sheets["Overview"]
+            time_column = overview.columns.get_loc("Guideline Time") + 1
+            for row, (event, value) in enumerate(
+                zip(overview["Event"], overview["Guideline Time"]), start=2
+            ):
+                if value == "-":
+                    continue
+                seconds_only = str(event).strip() in ["200m", "500m"]
+                seconds = float(value) if seconds_only else parse_time_to_seconds(value)
+                if seconds is None:
+                    raise ValueError(f"Invalid guideline time: {value!r}")
+                cell = worksheet.cell(row, time_column)
+                cell.value = seconds if seconds_only else seconds / 86400
+                cell.number_format = "0.000" if seconds_only else "[m]:ss.000"
+    return buffer.getvalue()
 
 
 def average_participants_with_missing_years(df_subset: pd.DataFrame, years: list) -> float:
@@ -498,6 +525,8 @@ def build_overview_table(df: pd.DataFrame, use_track: bool, use_guidelines: bool
 
         if use_guidelines:
             df_guideline = df_window[df_window["Rank"] == 3].copy()
+            if use_track:
+                df_guideline = df_guideline.dropna(subset=["Time_seconds"])
             avg_participants = average_participants_with_missing_years(df_guideline, selected_years)
 
             if use_track:
@@ -777,10 +806,10 @@ if authentication_status:
 
     st.caption(f"Source: {source_label} | View: {mode_label} | Years used: {', '.join([str(y) for y in selected_years])}")
     st.subheader("Overview")
-    overview_df = build_overview_table(df, use_track, use_guidelines, selected_years)
-    st.dataframe(arrow_safe_for_display(overview_df), use_container_width=True)
+    overview_container = st.empty()
 
-    filter_col1, filter_col2, filter_col3 = st.columns(3)
+    filter_columns = st.columns(4 if use_guidelines else 3)
+    filter_col1, filter_col2, filter_col3 = filter_columns[:3]
 
     with filter_col1:
         sex_options = sorted(df["Sex"].dropna().unique())
@@ -798,6 +827,35 @@ if authentication_status:
         event_options = sorted(df_class["Event"].dropna().unique())
         selected_event = st.selectbox("Select Event:", event_options)
 
+    guideline_round = "Qualifying"
+    if use_guidelines:
+        with filter_columns[3]:
+            guideline_round = st.selectbox("Select Round:", ["Qualifying", "Finals"])
+
+    finals_unavailable = use_guidelines and guideline_round == "Finals" and not use_track
+    if use_guidelines and guideline_round == "Finals" and use_track:
+        df = df.copy()
+        df["Time_seconds"] = df["Podium_seconds"]
+        df_class = df[(df["Sex"] == selected_sex) & (df["Class"] == selected_class)]
+
+    with overview_container.container():
+        if finals_unavailable:
+            st.info("Finals data is not available in the road results workbook.")
+        else:
+            overview_df = build_overview_table(df, use_track, use_guidelines, selected_years)
+            st.dataframe(arrow_safe_for_display(overview_df), use_container_width=True)
+            if use_guidelines:
+                st.download_button(
+                    "Download overview as Excel",
+                    data=guideline_overview_excel_data(overview_df),
+                    file_name="guideline_overview.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+
+    if finals_unavailable:
+        st.info("Finals guidelines require podium times, which are not available for road results.")
+        st.stop()
+
     df_filtered = df_class[df_class["Event"] == selected_event].copy()
 
     df_window = df_filtered[df_filtered["Year"].isin(selected_years)].copy()
@@ -810,9 +868,17 @@ if authentication_status:
 
     if use_guidelines:
         df_guideline = df_window[df_window["Rank"] == 3].copy()
+        if use_track:
+            valid_guideline = df_guideline["Time_seconds"].notna()
+            if guideline_round == "Finals" and (~valid_guideline).any():
+                st.info(
+                    f"{(~valid_guideline).sum()} rank 3 result(s) have no valid podium time "
+                    "and are excluded from the Finals average."
+                )
+            df_guideline = df_guideline[valid_guideline]
 
         if len(df_guideline) == 0:
-            st.warning("No rank 3 data found in the selected year window.")
+            st.warning(f"No valid rank 3 {guideline_round.lower()} data found in the selected year window.")
             st.stop()
 
         if use_track:
@@ -820,9 +886,13 @@ if authentication_status:
             guideline_avg_participants = average_participants_with_missing_years(df_guideline, selected_years)
             result = pd.DataFrame(
                 {
-                    "Metric": ["Guideline (avg rank 3 time)"],
+                    "Metric": [
+                        "Guideline (avg rank 3 finals time)"
+                        if guideline_round == "Finals"
+                        else "Guideline (avg rank 3 time)"
+                    ],
                     "Time": [format_track_time(guideline_seconds, selected_event)],
-                    "Time (s)": [round(guideline_seconds, 2)],
+                    "Time (s)": [guideline_seconds],
                     "Avg Participants": [round(guideline_avg_participants, 2)],
                 }
             )
@@ -838,13 +908,17 @@ if authentication_status:
             )
 
         st.subheader("Guideline")
-        st.dataframe(arrow_safe_for_display(result), use_container_width=True)
+        st.dataframe(arrow_safe_for_display(result, time_decimals=3), use_container_width=True)
 
         with st.expander("Show filtered source data used"):
             guideline_source_df = df_guideline.sort_values(["Year", "Rank"], ascending=[False, True])
             if use_track:
                 guideline_source_df = format_track_times_for_display(guideline_source_df)
-            st.dataframe(arrow_safe_for_display(guideline_source_df), use_container_width=True)
+                guideline_source_df = guideline_source_df.drop(columns=["Podium", "Podium_seconds"])
+            st.dataframe(
+                arrow_safe_for_display(guideline_source_df, time_decimals=3),
+                use_container_width=True,
+            )
 
     else:
         rank_bands = {
@@ -890,5 +964,6 @@ if authentication_status:
             source_df = source_df.sort_values(["Year", "Standard", "Rank"], ascending=[False, True, True])
             if use_track:
                 source_df = format_track_times_for_display(source_df)
+                source_df = source_df.drop(columns=["Podium", "Podium_seconds"])
             source_display = arrow_safe_for_display(source_df)
             st.dataframe(style_rows_by_standard(source_display, "Standard"), use_container_width=True)
