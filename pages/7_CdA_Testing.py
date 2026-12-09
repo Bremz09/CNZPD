@@ -224,8 +224,8 @@ if authentication_status:
             )
         ##Download buttons complete
         
-        figJP = px.scatter(df_filt, y="CdA - JP - PF corrected", x = "DateRep", error_y="CdA - JP std",title="Pitman CdA by DateRep")
-        _plotly_chart_full_width(figJP)
+        # figJP = px.scatter(df_filt, y="CdA - JP - PF corrected", x = "DateRep", error_y="CdA - JP std",title="Pitman CdA by DateRep")
+        # _plotly_chart_full_width(figJP)
 
         figGM = px.line(df_filt, y=["CdA - GM","CdA - JP - PF corrected","CdA - Notio"], x = "DateRep",title="CdA comparison", markers=True)
         _plotly_chart_full_width(figGM)
