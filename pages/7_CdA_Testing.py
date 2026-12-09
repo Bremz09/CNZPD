@@ -200,7 +200,7 @@ if authentication_status:
         if len(dates)>0:
             df=df.loc[df["Date"].isin(dates)]
         df_filt=df.reset_index(drop=True)
-        df_filt
+        df_filt.drop(columns=["CdA - JP", "CdA - JP - PF corrected", "CdA - JP std"])
                 ##Download buttons
         @st.cache_data
         def convert_to_csv(df_filt):
@@ -224,10 +224,7 @@ if authentication_status:
             )
         ##Download buttons complete
         
-        # figJP = px.scatter(df_filt, y="CdA - JP - PF corrected", x = "DateRep", error_y="CdA - JP std",title="Pitman CdA by DateRep")
-        # _plotly_chart_full_width(figJP)
-
-        figGM = px.line(df_filt, y=["CdA - GM","CdA - JP - PF corrected","CdA - Notio"], x = "DateRep",title="CdA comparison", markers=True)
+        figGM = px.line(df_filt, y=["CdA - GM", "CdA - Notio"], x="DateRep", title="CdA comparison", markers=True)
         _plotly_chart_full_width(figGM)
         c1,c2,c3=st.columns(3)
         with c1:
@@ -239,12 +236,11 @@ if authentication_status:
 
 
         df_test=df_filt.groupby([f'{comp_by}']).mean(numeric_only=True).reset_index()
-        df_test['Average_CdA'] = df_test[["CdA - GM","CdA - JP - PF corrected","CdA - Notio"]].mean(axis=1)
         
 
         if len(df_test)>1:
-            df_test["Delta"] = df_test['Average_CdA']-df_test["Average_CdA"][0]
-            figPos = px.bar(df_test, y=df_test["Delta"], x = df_test[f"{comp_by}"],title=f"Average CdA shifts by {comp_by}")
+            df_test["Delta"] = df_test["CdA - GM"]-df_test["CdA - GM"][0]
+            figPos = px.bar(df_test, y=df_test["Delta"], x=df_test[f"{comp_by}"], title=f"Average GM CdA shifts by {comp_by}")
             _plotly_chart_full_width(figPos)
         else:
             st.header("Nothing to compare - try something else")
@@ -263,14 +259,11 @@ if authentication_status:
             )
             st.subheader(f'Session {ind+1} on {date}')
             
-            df_date_mean = df_date.groupby('filt', sort=False).agg({"Position":"first","Clothing":"first","Helmet":"first","Shoe cover":"first","CdA - JP - PF corrected": "mean","CdA - GM": "mean"}).reset_index()
-            df_date_min = df_date.groupby('filt', sort=False).agg({"Position":"first","Clothing":"first","Helmet":"first","Shoe cover":"first","CdA - JP - PF corrected": "min","CdA - GM": "min"}).reset_index()
-            df_date_max = df_date.groupby('filt', sort=False).agg({"Position":"first","Clothing":"first","Helmet":"first","Shoe cover":"first","CdA - JP - PF corrected": "max","CdA - GM": "max"}).reset_index()
+            df_date_mean = df_date.groupby('filt', sort=False).agg({"Position":"first","Clothing":"first","Helmet":"first","Shoe cover":"first","CdA - GM": "mean"}).reset_index()
+            df_date_min = df_date.groupby('filt', sort=False).agg({"CdA - GM": "min"}).reset_index()
+            df_date_max = df_date.groupby('filt', sort=False).agg({"CdA - GM": "max"}).reset_index()
             
 #             df_date.insert(1, "Configuration", "Baseline", True)
-            df_date_mean['CdA Average'] = df_date_mean[["CdA - JP - PF corrected","CdA - GM"]].mean(axis=1)
-            df_date_mean["CdA - JP Min"] = df_date_min["CdA - JP - PF corrected"]
-            df_date_mean["CdA - JP Max"] = df_date_max["CdA - JP - PF corrected"]
             df_date_mean["CdA - GM Min"] = df_date_min["CdA - GM"]
             df_date_mean["CdA - GM Max"] = df_date_max["CdA - GM"]
             
@@ -295,35 +288,23 @@ if authentication_status:
                     if Clothing=="nan":
                         Clothing="not specified"
                     if i == 0:
-                        st.write(f'Baseline runs used position "{Position}". The skinsuit was {Clothing}, the helmet was {Helmet}, the shoe covers were {Shoe_cover}. The average JP CdA was {round(df_date_mean["CdA - JP - PF corrected"][i],4)}')
-                        baseline = round(df_date_mean["CdA - JP - PF corrected"][i],4)
+                        st.write(f'Baseline runs used position "{Position}". The skinsuit was {Clothing}, the helmet was {Helmet}, the shoe covers were {Shoe_cover}. The average GM CdA was {round(df_date_mean["CdA - GM"][i],4)}')
+                        baseline = round(df_date_mean["CdA - GM"][i],4)
                     else:
-                        st.write(f'Configuration {i} used position "{Position}". The skinsuit was {Clothing}, the helmet was {Helmet}, the shoe covers were {Shoe_cover}. The average JP CdA was {round(df_date_mean["CdA - JP - PF corrected"][i],4)}, a shift from baseline of {round(df_date_mean["CdA - JP - PF corrected"][i]-baseline,4)}')
+                        st.write(f'Configuration {i} used position "{Position}". The skinsuit was {Clothing}, the helmet was {Helmet}, the shoe covers were {Shoe_cover}. The average GM CdA was {round(df_date_mean["CdA - GM"][i],4)}, a shift from baseline of {round(df_date_mean["CdA - GM"][i]-baseline,4)}')
                         configuration.append(f'Config {i}')
                  
             with c2:  
-                if len(df_date_mean["CdA - JP - PF corrected"].value_counts()) > 0:
-                    figPos = px.bar(df_date_mean, y=df_date_mean["CdA - JP - PF corrected"], x = configuration,title=f"Average JP CdA by config - Error bars show complete range of config values").update_traces(
-                        error_y={
-                #"type":'data',
-                "symmetric":False,
-                "array":df_date_mean["CdA - JP Max"]-df_date_mean["CdA - JP - PF corrected"],
-                "arrayminus":df_date_mean["CdA - JP - PF corrected"]-df_date_mean["CdA - JP Min"]}
-            )
-                    figPos.update_yaxes(range = [min(df_date_mean["CdA - JP Min"])-0.001,max(df_date_mean["CdA - JP Max"])])
-                    figPos.update_layout(xaxis_title="Configuration")
-                    _plotly_chart_full_width(figPos)
-                else:
-                    figPos = px.bar(df_date_mean, y=df_date_mean["CdA - GM"], x = configuration,title=f"Average GM CdA by config - Error bars show complete range of config values").update_traces(
-                        error_y={
+                figPos = px.bar(df_date_mean, y=df_date_mean["CdA - GM"], x=configuration, title="Average GM CdA by config - Error bars show complete range of config values").update_traces(
+                    error_y={
                 #"type":'data',
                 "symmetric":False,
                 "array":df_date_mean["CdA - GM Max"]-df_date_mean["CdA - GM"],
                 "arrayminus":df_date_mean["CdA - GM"]-df_date_mean["CdA - GM Min"]}
-            )
-                    figPos.update_yaxes(range = [min(df_date_mean["CdA - GM Min"])-0.001,max(df_date_mean["CdA - GM Max"])])
-                    figPos.update_layout(xaxis_title="Configuration")
-                    _plotly_chart_full_width(figPos)
+        )
+                figPos.update_yaxes(range=[min(df_date_mean["CdA - GM Min"])-0.001, max(df_date_mean["CdA - GM Max"])])
+                figPos.update_layout(xaxis_title="Configuration")
+                _plotly_chart_full_width(figPos)
             st.markdown("---")
             
             
@@ -365,8 +346,6 @@ if authentication_status:
                         with col3:
                             st.write(f'Notio CdA: {df_filt["CdA - Notio"][i]}')
                             st.write(f'Goldmine CdA: {df_filt["CdA - GM"][i]}')
-                            st.write(f'Pitman CdA: {df_filt["CdA - JP - PF corrected"][i]}')
-                            st.write(f'Pitman CdA std: {df_filt["CdA - JP std"][i]}')
                             st.write(f'Speed: {df_filt["Speed"][i]}')
                             st.write(f'Power: {df_filt["Power"][i]}')
                             st.write(f'Distance: {df_filt["Distance (m)"][i]} m')
