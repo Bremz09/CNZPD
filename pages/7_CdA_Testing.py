@@ -12,6 +12,7 @@ from openpyxl import load_workbook
 from plotly.subplots import make_subplots
 import xlwings as xw
 import datetime
+import inspect
 import io
 from streamlit_image_comparison import image_comparison
 import streamlit.components.v1 as components
@@ -20,6 +21,14 @@ import streamlit.components.v1 as components
 st.set_page_config(page_title='CNZ Performance Database',
                   page_icon=":bike:",
                   layout="wide")
+
+
+def _plotly_chart_full_width(figure):
+    if "width" in inspect.signature(st.plotly_chart).parameters:
+        st.plotly_chart(figure, width="stretch")
+    else:
+        st.plotly_chart(figure, use_container_width=True)
+
 
 # --- USER AUTHENTICATION ---
 import streamlit_authenticator as stauth 
@@ -216,10 +225,10 @@ if authentication_status:
         ##Download buttons complete
         
         figJP = px.scatter(df_filt, y="CdA - JP - PF corrected", x = "DateRep", error_y="CdA - JP std",title="Pitman CdA by DateRep")
-        st.plotly_chart(figJP, use_container_width=True)
+        _plotly_chart_full_width(figJP)
 
         figGM = px.line(df_filt, y=["CdA - GM","CdA - JP - PF corrected","CdA - Notio"], x = "DateRep",title="CdA comparison", markers=True)
-        st.plotly_chart(figGM, use_container_width=True)
+        _plotly_chart_full_width(figGM)
         c1,c2,c3=st.columns(3)
         with c1:
             comp_by = st.selectbox(
@@ -236,7 +245,7 @@ if authentication_status:
         if len(df_test)>1:
             df_test["Delta"] = df_test['Average_CdA']-df_test["Average_CdA"][0]
             figPos = px.bar(df_test, y=df_test["Delta"], x = df_test[f"{comp_by}"],title=f"Average CdA shifts by {comp_by}")
-            st.plotly_chart(figPos, use_container_width=True)   
+            _plotly_chart_full_width(figPos)
         else:
             st.header("Nothing to compare - try something else")
         st.markdown("---")
@@ -244,24 +253,15 @@ if authentication_status:
         dates=sorted(dates)
         for ind,date in enumerate(dates):
             
-            df_date = df_filt.loc[df_filt["Date"]==date].reset_index(drop=True)
-            df_date["filt"]=""         
+            df_date = df_filt.loc[df_filt["Date"]==date].reset_index(drop=True).copy()
+            config_columns = ["Position", "Clothing", "Helmet", "Shoe cover"]
+            df_date.loc[:, "filt"] = (
+                df_date[config_columns]
+                .fillna("not specified")
+                .astype(str)
+                .agg(", ".join, axis=1)
+            )
             st.subheader(f'Session {ind+1} on {date}')
-            for i in range(len(df_date)):
-                Position = str(df_date["Position"][i])
-                Clothing = str(df_date["Clothing"][i])
-                Helmet = str(df_date["Helmet"][i])
-                Shoe_cover = str(df_date["Shoe cover"][i])
-                if Helmet=="nan":
-                    Helmet="not specified"
-                if Position=="nan":
-                    Position="not specified"
-                if Shoe_cover=="nan":
-                    Shoe_cover="not specified"
-                if Clothing=="nan":
-                    Clothing="not specified"
-                df_date["filt"][i]=f'{Position}, {Clothing}, {Helmet}, {Shoe_cover}'
-                
             
             df_date_mean = df_date.groupby('filt', sort=False).agg({"Position":"first","Clothing":"first","Helmet":"first","Shoe cover":"first","CdA - JP - PF corrected": "mean","CdA - GM": "mean"}).reset_index()
             df_date_min = df_date.groupby('filt', sort=False).agg({"Position":"first","Clothing":"first","Helmet":"first","Shoe cover":"first","CdA - JP - PF corrected": "min","CdA - GM": "min"}).reset_index()
@@ -312,7 +312,7 @@ if authentication_status:
             )
                     figPos.update_yaxes(range = [min(df_date_mean["CdA - JP Min"])-0.001,max(df_date_mean["CdA - JP Max"])])
                     figPos.update_layout(xaxis_title="Configuration")
-                    st.plotly_chart(figPos, use_container_width=True)
+                    _plotly_chart_full_width(figPos)
                 else:
                     figPos = px.bar(df_date_mean, y=df_date_mean["CdA - GM"], x = configuration,title=f"Average GM CdA by config - Error bars show complete range of config values").update_traces(
                         error_y={
@@ -323,7 +323,7 @@ if authentication_status:
             )
                     figPos.update_yaxes(range = [min(df_date_mean["CdA - GM Min"])-0.001,max(df_date_mean["CdA - GM Max"])])
                     figPos.update_layout(xaxis_title="Configuration")
-                    st.plotly_chart(figPos, use_container_width=True)
+                    _plotly_chart_full_width(figPos)
             st.markdown("---")
             
             
