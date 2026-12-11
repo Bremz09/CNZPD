@@ -38,7 +38,7 @@ WORKBOOKS = {
 # "entrant" is the column that identifies the same rider/team across rounds.
 EVENTS = {
     "Men": [
-        {"name": "200m", "sheet": "Sprint Qual", "kind": "qual200", "podium_sheet": "Sprint", "entrant": "Athlete"},
+        {"name": "Sprint", "sheet": "Sprint Qual", "kind": "qual200", "podium_sheet": "Sprint", "entrant": "Athlete"},
         {"name": "Keirin", "sheet": "Sprint Qual", "kind": "qual200", "podium_sheet": "Keirin", "entrant": "Athlete"},
         {"name": "Team Sprint", "sheet": "Team Sprint", "kind": "finals", "entrant": "Country"},
         {"name": "Team Pursuit", "sheet": "Team Pursuit", "kind": "finals", "entrant": "Country"},
@@ -46,7 +46,7 @@ EVENTS = {
         {"name": "1km TT", "sheet": "1k TT", "kind": "finals", "entrant": "Athlete"},
     ],
     "Women": [
-        {"name": "200m", "sheet": "Sprint Qual", "kind": "qual200", "podium_sheet": "Sprint", "entrant": "Athlete"},
+        {"name": "Sprint", "sheet": "Sprint Qual", "kind": "qual200", "podium_sheet": "Sprint", "entrant": "Athlete"},
         {"name": "Keirin", "sheet": "Sprint Qual", "kind": "qual200", "podium_sheet": "Keirin", "entrant": "Athlete"},
         {"name": "Team Sprint", "sheet": "Team Sprint", "kind": "finals", "entrant": "Country"},
         {"name": "Team Pursuit", "sheet": "Team Pursuit", "kind": "finals", "entrant": "Country"},
@@ -359,7 +359,7 @@ if authentication_status:
         "Timed events: for each World Championships, the guideline is the slowest "
         "time ridden by any podium finisher in any round (qualifying, first round or "
         "finals). The page averages that time across the selected World Championships. "
-        "The 200m and Keirin use the flying 200m qualifying times of the match-sprint "
+        "Sprint and Keirin use the flying 200m qualifying times of the match-sprint "
         "and Keirin medallists respectively. "
         "Points events: the guideline is the average points total of the third-place "
         "finisher across the selected World Championships."
