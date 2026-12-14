@@ -7,6 +7,10 @@ For each World Championships, the guideline for an event is the slowest valid
 time ridden by any podium finisher (rider or team) in any round of that
 competition. The page then averages that value across the selected World
 Championships (the last three by default).
+
+The LA Olympics view uses the same yearly values, but fits a linear regression
+through them (the last four World Championships by default) and projects it
+forward one year to give the guideline.
 """
 
 from __future__ import annotations
@@ -16,7 +20,9 @@ import re
 from datetime import time
 from io import BytesIO
 
+import numpy as np
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 import streamlit_authenticator as stauth
 
@@ -65,6 +71,36 @@ POINTS_EVENTS = [
 ]
 
 TIME_COLUMN_CANDIDATES = ["Seconds", "Time", "200m"]
+
+WORLD_CHAMPS_MODE = "World Champs Performance Guidelines"
+OLYMPICS_MODE = "LA Olympics Guidelines"
+DEFAULT_YEAR_COUNT = {WORLD_CHAMPS_MODE: 3, OLYMPICS_MODE: 4}
+# World Championship events that are not on the Olympic programme, so they are
+# left off the LA Olympics page.
+NON_OLYMPIC_EVENTS = {"Individual Pursuit", "1km TT", "Points Race"}
+
+
+def compute_guideline(values: dict[int, float], projection_year: int | None) -> dict:
+    """Average the yearly values, or, with a projection year, fit a straight
+    line through them and read off the value at that year."""
+    result = {"guideline": None, "slope": None, "intercept": None, "note": None}
+    if not values:
+        return result
+    years = np.array(list(values), dtype=float)
+    data = np.array(list(values.values()), dtype=float)
+    if projection_year is None:
+        result["guideline"] = float(data.mean())
+    elif len(values) < 2:
+        result["guideline"] = float(data[0])
+        result["note"] = "only one World Championships available, so no trend can be fitted; its value is used as-is"
+    else:
+        slope, intercept = np.polyfit(years, data, 1)
+        result.update(
+            guideline=float(slope * projection_year + intercept),
+            slope=float(slope),
+            intercept=float(intercept),
+        )
+    return result
 
 
 def parse_time_to_seconds(value) -> float | None:
@@ -215,7 +251,9 @@ def podium_rides(results: dict[str, pd.DataFrame], event: dict, year: int) -> tu
     return rides, missing
 
 
-def build_event_guideline(results: dict[str, pd.DataFrame], event: dict, years: list[int]) -> dict:
+def build_event_guideline(
+    results: dict[str, pd.DataFrame], event: dict, years: list[int], projection_year: int | None = None
+) -> dict:
     yearly = {}
     rides_by_year = {}
     notes = []
@@ -232,15 +270,15 @@ def build_event_guideline(results: dict[str, pd.DataFrame], event: dict, years: 
         blank = rides["Seconds"].isna().sum()
         if blank:
             notes.append(f"{year}: {blank} podium ride(s) have no time (caught/DNF/not recorded) and are ignored")
-    guideline = (
-        sum(float(row["Seconds"]) for row in yearly.values()) / len(yearly)
-        if yearly
-        else None
-    )
-    return {"guideline": guideline, "yearly": yearly, "rides": rides_by_year, "notes": notes}
+    fit = compute_guideline({year: float(row["Seconds"]) for year, row in yearly.items()}, projection_year)
+    if fit["note"]:
+        notes.append(fit["note"])
+    return {**fit, "yearly": yearly, "rides": rides_by_year, "notes": notes}
 
 
-def build_points_guideline(results: dict[str, pd.DataFrame], event: dict, years: list[int]) -> dict:
+def build_points_guideline(
+    results: dict[str, pd.DataFrame], event: dict, years: list[int], projection_year: int | None = None
+) -> dict:
     df = results[event["sheet"]]
     if event["stage"]:
         df = df[df["Stage"] == event["stage"]]
@@ -257,12 +295,10 @@ def build_points_guideline(results: dict[str, pd.DataFrame], event: dict, years:
         if len(year_rows) > 1:
             notes.append(f"{year}: {len(year_rows)} third-place rows found; the first is used")
         yearly[year] = year_rows.iloc[0]
-    guideline = (
-        sum(float(row["Points"]) for row in yearly.values()) / len(yearly)
-        if yearly
-        else None
-    )
-    return {"guideline": guideline, "yearly": yearly, "notes": notes}
+    fit = compute_guideline({year: float(row["Points"]) for year, row in yearly.items()}, projection_year)
+    if fit["note"]:
+        notes.append(fit["note"])
+    return {**fit, "yearly": yearly, "notes": notes}
 
 
 def describe_points_entrant(row: pd.Series, event: dict) -> str:
@@ -285,6 +321,59 @@ def stage_label(row: pd.Series) -> str:
 
 def describe_ride(row: pd.Series, entrant_col: str) -> str:
     return f"{row[entrant_col]} ({stage_label(row)}, place {int(row['Place'])})"
+
+
+def trend_figure(summary: dict, value_key: str, projection_year: int, is_time: bool) -> go.Figure:
+    """Yearly values, the fitted trend line and the projected guideline."""
+    years = list(summary["yearly"])
+    values = [float(row[value_key]) for row in summary["yearly"].values()]
+    label = format_time if is_time else (lambda v: f"{v:.1f} pts")
+
+    figure = go.Figure()
+    figure.add_trace(
+        go.Scatter(
+            x=years,
+            y=values,
+            mode="markers+lines",
+            name="World Championships",
+            line=dict(color="#1f77b4", width=1, dash="dot"),
+            marker=dict(size=10, color="#1f77b4"),
+            text=[label(v) for v in values],
+            hovertemplate="%{x}: %{text}<extra></extra>",
+        )
+    )
+    if summary["slope"] is not None:
+        line_years = [min(years), projection_year]
+        figure.add_trace(
+            go.Scatter(
+                x=line_years,
+                y=[summary["slope"] * year + summary["intercept"] for year in line_years],
+                mode="lines",
+                name="Linear trend",
+                line=dict(color="#7f7f7f", width=2, dash="dash"),
+                hoverinfo="skip",
+            )
+        )
+    figure.add_trace(
+        go.Scatter(
+            x=[projection_year],
+            y=[summary["guideline"]],
+            mode="markers+text",
+            name=f"{projection_year} prediction",
+            marker=dict(size=14, color="#d62728", symbol="star"),
+            text=[label(summary["guideline"])],
+            textposition="top center",
+            hovertemplate=f"{projection_year} prediction: %{{text}}<extra></extra>",
+        )
+    )
+    figure.update_layout(
+        xaxis=dict(title="Year", tickmode="array", tickvals=years + [projection_year], tickformat="d"),
+        yaxis=dict(title="Time (s)" if is_time else "Points"),
+        height=420,
+        margin=dict(l=40, r=20, t=30, b=40),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
+    )
+    return figure
 
 
 def guideline_excel_data(table: pd.DataFrame, points_table: pd.DataFrame) -> bytes:
@@ -354,16 +443,30 @@ if authentication_status is None:
     st.warning("Please enter your username and password")
 
 if authentication_status:
-    st.title("Performance Guidelines")
-    st.caption(
-        "Timed events: for each World Championships, the guideline is the slowest "
-        "time ridden by any podium finisher in any round (qualifying, first round or "
-        "finals). The page averages that time across the selected World Championships. "
-        "Sprint and Keirin use the flying 200m qualifying times of the match-sprint "
-        "and Keirin medallists respectively. "
-        "Points events: the guideline is the average points total of the third-place "
-        "finisher across the selected World Championships."
-    )
+    mode = st.selectbox("Guidelines:", [WORLD_CHAMPS_MODE, OLYMPICS_MODE])
+    is_projection = mode == OLYMPICS_MODE
+    st.title(mode)
+    if is_projection:
+        st.caption(
+            "Timed events: for each World Championships, the value is the slowest "
+            "time ridden by any podium finisher in any round (qualifying, first round or "
+            "finals). A linear regression is fitted through those values across the "
+            "selected World Championships and projected forward one year to give the "
+            "guideline. Sprint and Keirin use the flying 200m qualifying times of the "
+            "match-sprint and Keirin medallists respectively. "
+            "Points events: the same projection is applied to the points total of the "
+            "third-place finisher."
+        )
+    else:
+        st.caption(
+            "Timed events: for each World Championships, the guideline is the slowest "
+            "time ridden by any podium finisher in any round (qualifying, first round or "
+            "finals). The page averages that time across the selected World Championships. "
+            "Sprint and Keirin use the flying 200m qualifying times of the match-sprint "
+            "and Keirin medallists respectively. "
+            "Points events: the guideline is the average points total of the third-place "
+            "finisher across the selected World Championships."
+        )
 
     results = {sex: load_results(sex) for sex in WORKBOOKS}
 
@@ -376,17 +479,26 @@ if authentication_status:
         }
     )
     year_count = st.number_input(
-        "Number of most recent World Championships to average:",
+        "Number of most recent World Championships to "
+        + ("fit the trend to:" if is_projection else "average:"),
         min_value=1,
         max_value=len(all_years),
-        value=min(3, len(all_years)),
+        value=min(DEFAULT_YEAR_COUNT[mode], len(all_years)),
         step=1,
+        # A separate key per mode so each view keeps its own default.
+        key=f"year_count_{mode}",
     )
     latest_year = st.select_slider(
         "Latest World Championships to include:",
         options=all_years,
         value=all_years[-1],
     )
+    projection_year = latest_year + 1 if is_projection else None
+    if is_projection:
+        st.caption(f"Guidelines are projected to {projection_year}.")
+
+    def event_shown(event: dict) -> bool:
+        return not is_projection or event["name"] not in NON_OLYMPIC_EVENTS
 
     def selected_event_years(sex: str, event: dict) -> list[int]:
         df = results[sex][event["sheet"]]
@@ -400,9 +512,9 @@ if authentication_status:
     rows = []
     details = {}
     for sex, events in EVENTS.items():
-        for event in events:
+        for event in filter(event_shown, events):
             event_years = selected_event_years(sex, event)
-            summary = build_event_guideline(results[sex], event, event_years)
+            summary = build_event_guideline(results[sex], event, event_years, projection_year)
             details[(sex, event["name"])] = (event, summary)
             row = {
                 "Sex": sex,
@@ -422,8 +534,10 @@ if authentication_status:
     points_rows = []
     points_details = {}
     for sex in EVENTS:
-        for event in POINTS_EVENTS:
-            summary = build_points_guideline(results[sex], event, selected_event_years(sex, event))
+        for event in filter(event_shown, POINTS_EVENTS):
+            summary = build_points_guideline(
+                results[sex], event, selected_event_years(sex, event), projection_year
+            )
             points_details[(sex, event["name"])] = (event, summary)
             row = {
                 "Sex": sex,
@@ -449,7 +563,11 @@ if authentication_status:
         st.info(
             "Fewer World Championships than requested are available for: "
             + "; ".join(short_events)
-            + ". Their guideline is the average of the years shown."
+            + (
+                ". Their trend is fitted to the years shown."
+                if is_projection
+                else ". Their guideline is the average of the years shown."
+            )
         )
 
     st.subheader("Timed Events")
@@ -494,9 +612,21 @@ if authentication_status:
     st.download_button(
         "Download guidelines as Excel",
         data=guideline_excel_data(table, points_table),
-        file_name="performance_guidelines.xlsx",
+        file_name=(
+            f"la_olympics_guidelines_{projection_year}.xlsx"
+            if is_projection
+            else "performance_guidelines.xlsx"
+        ),
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
+
+    def guideline_help(summary: dict) -> str:
+        count = len(summary["yearly"])
+        if not is_projection:
+            return f"Average of {count} World Championships"
+        if summary["slope"] is None:
+            return "Only one World Championships available, so no trend could be fitted"
+        return f"Linear trend through {count} World Championships, projected to {projection_year}"
 
     st.subheader("Breakdown")
     filter_col1, filter_col2 = st.columns(2)
@@ -505,8 +635,8 @@ if authentication_status:
     with filter_col2:
         selected_event = st.selectbox(
             "Select Event:",
-            [event["name"] for event in EVENTS[selected_sex]]
-            + [event["name"] for event in POINTS_EVENTS],
+            [event["name"] for event in EVENTS[selected_sex] if event_shown(event)]
+            + [event["name"] for event in POINTS_EVENTS if event_shown(event)],
         )
 
     if (selected_sex, selected_event) in points_details:
@@ -530,10 +660,16 @@ if authentication_status:
             hide_index=True,
         )
         st.metric(
-            f"{selected_sex} {selected_event} guideline",
+            f"{selected_sex} {selected_event} guideline"
+            + (f" ({projection_year})" if is_projection else ""),
             f"{summary['guideline']:.1f} pts",
-            help=f"Average of {len(summary['yearly'])} World Championships",
+            help=guideline_help(summary),
         )
+        if is_projection:
+            st.plotly_chart(
+                trend_figure(summary, "Points", projection_year, is_time=False),
+                use_container_width=True,
+            )
         for note in summary["notes"]:
             st.caption(f"Note: {note}")
         st.stop()
@@ -558,10 +694,16 @@ if authentication_status:
     )
     st.dataframe(breakdown, use_container_width=True, hide_index=True)
     st.metric(
-        f"{selected_sex} {selected_event} guideline",
+        f"{selected_sex} {selected_event} guideline"
+        + (f" ({projection_year})" if is_projection else ""),
         format_time(summary["guideline"]),
-        help=f"Average of {len(summary['yearly'])} World Championships",
+        help=guideline_help(summary),
     )
+    if is_projection:
+        st.plotly_chart(
+            trend_figure(summary, "Seconds", projection_year, is_time=True),
+            use_container_width=True,
+        )
 
     for note in summary["notes"]:
         st.caption(f"Note: {note}")
