@@ -287,11 +287,23 @@ if authentication_status:
                         Shoe_cover="not specified"
                     if Clothing=="nan":
                         Clothing="not specified"
+                    # Leave out any equipment whose entry is None
+                    equipment_parts = []
+                    if Clothing.strip().lower() != "none":
+                        equipment_parts.append(f"the skinsuit was {Clothing}")
+                    if Helmet.strip().lower() != "none":
+                        equipment_parts.append(f"the helmet was {Helmet}")
+                    if Shoe_cover.strip().lower() != "none":
+                        equipment_parts.append(f"the shoe covers were {Shoe_cover}")
+                    equipment_text = ""
+                    if equipment_parts:
+                        sentence = ", ".join(equipment_parts) + "."
+                        equipment_text = " " + sentence[0].upper() + sentence[1:]
                     if i == 0:
-                        st.write(f'Baseline runs used position "{Position}". The skinsuit was {Clothing}, the helmet was {Helmet}, the shoe covers were {Shoe_cover}. The average GM CdA was {round(df_date_mean["CdA - GM"][i],4)}')
+                        st.write(f'Baseline runs used position "{Position}".{equipment_text} The average GM CdA was {round(df_date_mean["CdA - GM"][i],4)}')
                         baseline = round(df_date_mean["CdA - GM"][i],4)
                     else:
-                        st.write(f'Configuration {i} used position "{Position}". The skinsuit was {Clothing}, the helmet was {Helmet}, the shoe covers were {Shoe_cover}. The average GM CdA was {round(df_date_mean["CdA - GM"][i],4)}, a shift from baseline of {round(df_date_mean["CdA - GM"][i]-baseline,4)}')
+                        st.write(f'Configuration {i} used position "{Position}".{equipment_text} The average GM CdA was {round(df_date_mean["CdA - GM"][i],4)}, a shift from baseline of {round(df_date_mean["CdA - GM"][i]-baseline,4)}')
                         configuration.append(f'Config {i}')
                  
             with c2:  
